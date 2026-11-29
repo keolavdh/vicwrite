@@ -65,10 +65,18 @@ fonts/                  Self-hosted fonts (no outside requests)
 img/                    Logo, app icons, model thumbnails
 ```
 
-## Credits and licences
+## Licence
 
-- Handwriting models A–F and the stroke start/finish guides derived from them: **CC BY © State of Victoria (Department of Education)**.
-- **VIC Modern Cursive** font (unjoined letters): check that your licence covers publishing it on a public website before going live.
-- **VicCursive** by John Greatorex (joined writing): a third-party font that is not covered by the Department's CC BY licence. Confirm its licence, or remove `fonts/viccursive-joined.woff2` and the Joined option.
-- **Lexend** (interface text): SIL Open Font License 1.1, in `fonts/LEXEND-OFL.txt`.
-- The VicWrite name and logo belong to their owner.
+The VicWrite source code (HTML, CSS, JavaScript and the stroke-guide data in `js/data.js`) is released under the [MIT License](LICENSE).
+
+The MIT License does **not** cover the third-party material below, which keeps its own terms:
+
+| Material | Files | Licence |
+|---|---|---|
+| Handwriting models A–F and the stroke start/finish guides derived from them | `img/models/`, stroke positions in `js/data.js` | CC BY © State of Victoria (Department of Education). The credit must be kept |
+| VIC Modern Cursive font | `fonts/vic-modern-cursive.woff2` | Its own licence. Check that it allows public web hosting |
+| VicCursive font by John Greatorex | `fonts/viccursive-joined.woff2` | Its own licence. Not covered by CC BY or MIT |
+| Lexend font | `fonts/lexend-*.woff2` | SIL Open Font License 1.1 (`fonts/LEXEND-OFL.txt`) |
+| VicWrite name and logo | `img/logo-mark.png`, `img/icons/` | All rights reserved. Not licensed for reuse |
+
+If you reuse this code, keep the Department of Education credit wherever the handwriting models or stroke guides are shown.
