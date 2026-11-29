@@ -73,10 +73,8 @@ The MIT License does **not** cover the third-party material below, which keeps i
 
 | Material | Files | Licence |
 |---|---|---|
-| Handwriting models A–F and the stroke start/finish guides derived from them | `img/models/`, stroke positions in `js/data.js` | CC BY © State of Victoria (Department of Education). The credit must be kept |
-| VIC Modern Cursive font | `fonts/vic-modern-cursive.woff2` | Its own licence. Check that it allows public web hosting |
-| VicCursive font by John Greatorex | `fonts/viccursive-joined.woff2` | Its own licence. Not covered by CC BY or MIT |
+| Handwriting models A–F, the stroke start/finish guides derived from them, and the VIC Modern Cursive fonts | `img/models/`, stroke positions in `js/data.js`, `fonts/vic-modern-cursive.woff2`, `fonts/viccursive-joined.woff2` | CC BY © State of Victoria (Department of Education). The credit must be kept |
 | Lexend font | `fonts/lexend-*.woff2` | SIL Open Font License 1.1 (`fonts/LEXEND-OFL.txt`) |
 | VicWrite name and logo | `img/logo-mark.png`, `img/icons/` | All rights reserved. Not licensed for reuse |
 
-If you reuse this code, keep the Department of Education credit wherever the handwriting models or stroke guides are shown.
+If you reuse this code, keep the Department of Education credit wherever the handwriting models, stroke guides or fonts are used.
