@@ -2,6 +2,8 @@ import { STROKES, PATHS, ADV, MODELS, SETS, VERB, WORDS, NAMES, NUMBER_LINES } f
 import * as store from './store.js';
 import { WritingPad } from './pad.js';
 
+export const APP_VERSION = '1.3.0'; // keep in step with VERSION in sw.js
+const SOURCE_URL = 'https://arc.educationapps.vic.gov.au/learning/resource/80715/handwriting-fonts';
 const app = document.getElementById('app');
 const S = store.state;
 let cleanup = [];
@@ -627,8 +629,11 @@ async function viewSettings() {
         ${info.persisted ? '' : '<button type="button" class="btn" id="persist">Protect progress</button>'}
         <button type="button" class="btn danger hold" id="reset" style="position:relative">Press and hold to reset progress<span class="ring"></span></button></div></section>
     <section class="card"><h2>About</h2>
-      <p class="credits">Handwriting models A to F: CC BY © State of Victoria (Department of Education).<br>
-      VIC Modern Cursive font for the unjoined letters; VicCursive (by John Greatorex) for joined writing; Lexend under the SIL Open Font License.<br>
+      <p class="credits"><b>VicWrite version ${APP_VERSION}</b></p>
+      <p class="credits">The handwriting models (A to F), the stroke guides based on them, and the Victorian Modern Cursive fonts used in this app come from the Victorian Department of Education and are licensed under Creative Commons Attribution.<br>
+      <b>CC BY: © State of Victoria (Department of Education)</b><br>
+      Source: <a href="${SOURCE_URL}" target="_blank" rel="noopener noreferrer">Handwriting fonts, Arc (Department of Education, Victoria)</a></p>
+      <p class="credits">Interface font: Lexend, under the SIL Open Font License.<br>
       VicWrite stores no personal information and has no accounts, tracking or advertising.</p></section>
   </main>`;
   $('#name').addEventListener('input', (e) => store.set('name', e.target.value.trim().slice(0, 20)));
