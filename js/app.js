@@ -1,4 +1,4 @@
-import { STROKES, ADV, MODELS, SETS, VERB, WORDS, NAMES, NUMBER_LINES } from './data.js';
+import { STROKES, PATHS, ADV, MODELS, SETS, VERB, WORDS, NAMES, NUMBER_LINES } from './data.js';
 import * as store from './store.js';
 import { WritingPad } from './pad.js';
 
@@ -202,7 +202,7 @@ function boardSVG(ch) {
   const t = esc(ch);
   let g = lines(W, [{ base: BASE, xh: 120 }]);
   g += lay.seps.map((x) => `<line x1="${x}" x2="${x}" y1="20" y2="400" stroke="#F1EBDD" stroke-width="2"/>`).join('');
-  g += `<text class="model" x="${c0}" y="${BASE}" text-anchor="middle" font-family="VIC Modern Cursive" font-size="300" fill="#1B2A5C">${t}</text>`;
+  g += `<text class="model" x="${c0}" y="${BASE}" text-anchor="middle" font-family="VIC Modern Cursive" font-size="300" fill="#1B2A5C">${t}</text><g class="watch-layer"></g>`;
   g += lay.centers.slice(1).map((x) => `<text x="${x}" y="${BASE}" text-anchor="middle" font-family="VIC Modern Cursive" font-size="300" fill="#D9D4C8">${t}</text>`).join('');
   if (S.guides) {
     lay.centers.slice(1).forEach((cx) => st.forEach((k) => { g += `<circle cx="${X(k[0], cx)}" cy="${Y(k[1])}" r="7" fill="#8ED1A8"/>`; }));
@@ -256,10 +256,10 @@ function viewTrace(ch) {
   $('#undo').addEventListener('click', () => { pad.undo(); $('#result').innerHTML = ''; });
   $('#clear').addEventListener('click', () => { pad.clear(); $('#result').innerHTML = ''; });
   $('#say').addEventListener('click', () => speak(instr));
-  $('#watch').addEventListener('click', () => {
-    const svgEl = $('#board svg'); const t = $('.model', svgEl); const clone = t.cloneNode(true);
-    t.replaceWith(clone); svgEl.classList.remove('watch'); void svgEl.getBoundingClientRect(); svgEl.classList.add('watch');
-  });
+  const stopWatch = playWatch.bind(null, ch, lay.centers[0]);
+  let stop = null;
+  $('#watch').addEventListener('click', () => { if (stop) stop(); stop = stopWatch($('#board svg')); });
+  cleanup.push(() => { if (stop) stop(); });
   const rail = $('.rail');
   rail.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]'); if (!b) return;
@@ -283,6 +283,65 @@ function viewTrace(ch) {
     if (S.readAloud) speak(title + ' ' + tip);
   });
   if (S.readAloud && navigator.userActivation && navigator.userActivation.hasBeenActive) speak(instr);
+}
+
+// "Watch": draws each stroke along its centre line, in order, from the green dot to the red dot,
+// with a pencil tip showing the direction. Left-handed models draw crossbars right to left.
+function playWatch(ch, cx, svg) {
+  const m = model(), layer = svg.querySelector('.watch-layer'), NS = 'http://www.w3.org/2000/svg';
+  const X = (u) => cx + (u - ADV[ch] / 2) * K, Y = (v) => BASE - v * K;
+  const SPEED = 300, GAP = 0.45; // px per second, pause between strokes
+  let t0 = 0;
+  const strokes = PATHS[ch].map((poly, i) => {
+    let pts = poly.map(([u, v]) => [X(u), Y(v)]);
+    if (m.left && STROKES[ch][i][5]) pts = pts.slice().reverse();
+    const cum = [0];
+    for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+    const len = cum[cum.length - 1], dur = Math.max(0.3, len / SPEED), s = { pts, cum, len, start: t0, dur };
+    t0 += dur + GAP;
+    if (len > 0) {
+      s.el = document.createElementNS(NS, 'path');
+      s.el.setAttribute('d', 'M' + pts.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L'));
+      Object.entries({ fill: 'none', stroke: '#1B2A5C', 'stroke-width': 11, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        'stroke-dasharray': len, 'stroke-dashoffset': len }).forEach(([k, v]) => s.el.setAttribute(k, v));
+    } else {
+      s.el = document.createElementNS(NS, 'circle');
+      s.el.setAttribute('cx', pts[0][0]); s.el.setAttribute('cy', pts[0][1]); s.el.setAttribute('r', 0); s.el.setAttribute('fill', '#1B2A5C');
+    }
+    return s;
+  });
+  const pen = document.createElementNS(NS, 'circle');
+  pen.setAttribute('r', 9); pen.setAttribute('fill', '#F5B82E'); pen.setAttribute('stroke', '#1B2A5C'); pen.setAttribute('stroke-width', 3);
+  layer.replaceChildren(...strokes.map((s) => s.el), pen);
+  svg.classList.add('watching');
+  const at = (s, d) => {
+    let k = 1; while (k < s.cum.length - 1 && s.cum[k] < d) k++;
+    const a = s.pts[k - 1], b = s.pts[k] || a, seg = (s.cum[k] - s.cum[k - 1]) || 1, u = Math.min(1, Math.max(0, (d - s.cum[k - 1]) / seg));
+    return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+  };
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let raf = 0, begin = null;
+  const total = t0 - GAP + 0.6;
+  const frame = (now) => {
+    if (begin === null) begin = now;
+    const t = reduce ? total : (now - begin) / 1000;
+    let penAt = null;
+    strokes.forEach((s) => {
+      const f = Math.min(1, Math.max(0, (t - s.start) / s.dur));
+      if (s.len > 0) {
+        s.el.setAttribute('stroke-dashoffset', s.len * (1 - f));
+        if (t >= s.start && f < 1) penAt = at(s, s.len * f);
+      } else {
+        s.el.setAttribute('r', 9 * f);
+        if (t >= s.start && f < 1) penAt = s.pts[0];
+      }
+    });
+    if (penAt) { pen.setAttribute('cx', penAt[0]); pen.setAttribute('cy', penAt[1]); pen.style.opacity = 1; } else pen.style.opacity = 0;
+    if (t < total) raf = requestAnimationFrame(frame); else finish();
+  };
+  const finish = () => { cancelAnimationFrame(raf); svg.classList.remove('watching'); layer.replaceChildren(); };
+  raf = requestAnimationFrame(frame);
+  return finish;
 }
 
 // Compare the child's ink with the grey letters: how much ink is on the letter, and how much of the letter is covered.
@@ -323,12 +382,85 @@ function fits(text, joined) {
   return c.measureText(text).width <= WW - 48;
 }
 
+// What a grown-up marks. Each is Yes / Nearly / Not yet.
+const MARKS = [
+  { id: 'form', label: 'Letters are formed correctly', help: 'Start in the right place and go the right way' },
+  { id: 'line', label: 'Letters sit on the line' },
+  { id: 'size', label: 'Tall letters and tails are the right size' },
+  { id: 'slope', label: 'Letters are evenly shaped and sloped' },
+  { id: 'space', label: 'Even spaces between words' }
+];
+const LEVELS = [['yes', 'Yes'], ['nearly', 'Nearly'], ['notyet', 'Not yet']];
+
+function praise(grade) {
+  if (!grade) return '';
+  const good = MARKS.filter((m) => grade.marks && grade.marks[m.id] === 'yes').map((m) => m.label.toLowerCase());
+  const work = MARKS.filter((m) => grade.marks && grade.marks[m.id] === 'notyet').map((m) => m.label.toLowerCase());
+  let t = grade.stars ? `Your grown-up gave you ${grade.stars} ${grade.stars === 1 ? 'star' : 'stars'}. ` : '';
+  if (good.length) t += `Well done: ${good.join(', ')}. `;
+  if (work.length) t += `Next time, work on: ${work.join(', ')}. `;
+  if (grade.note) t += grade.note;
+  return t.trim();
+}
+
+// Marking panel for a grown-up. Opens over the screen; returns a promise with the grade, or null if closed.
+function openMarking({ imgURL, words, grade = null }) {
+  return new Promise((resolve) => {
+    const g = { stars: 0, marks: {}, note: '', ...(grade || {}), marks: { ...((grade && grade.marks) || {}) } };
+    const wrap = document.createElement('div');
+    wrap.className = 'overlay';
+    wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mk-title">
+      <div class="sheet-head"><div class="titles"><b id="mk-title">Mark this writing</b><span>For a teacher or parent</span></div>
+        <div class="spacer"></div><button type="button" class="btn" data-act="close">Back</button></div>
+      <div class="gate" id="gate">
+        <p>Grown-up, please take the tablet.</p>
+        <button type="button" class="btn primary hold" id="gatebtn" style="position:relative">Press and hold to start marking<span class="ring"></span></button>
+      </div>
+      <div class="marking" id="marking" hidden>
+        <div class="mk-work"><span class="label">Copying</span><b class="${/[A-Za-z]/.test(words) ? 'vic' : ''}" style="font-size:40px;line-height:1.2">${esc(words)}</b>
+          <img src="${imgURL}" alt="The child's handwriting"></div>
+        <div class="mk-form">
+          ${MARKS.map((m) => `<div class="mk-row"><span class="mk-label">${m.label}${m.help ? `<small>${m.help}</small>` : ''}</span>
+            <div class="seg" role="group" aria-label="${m.label}">${LEVELS.map(([v, l]) => `<button type="button" data-mark="${m.id}" data-val="${v}" aria-pressed="${g.marks[m.id] === v}">${l}</button>`).join('')}</div></div>`).join('')}
+          <div class="mk-row"><span class="mk-label">Stars</span><div class="mk-stars" role="group" aria-label="Stars">${[1, 2, 3].map((n) =>
+            `<button type="button" data-star="${n}" aria-label="${n} ${n === 1 ? 'star' : 'stars'}" aria-pressed="${g.stars === n}">${I.star(n <= g.stars ? '#F5B82E' : '#E2DCCD')}</button>`).join('')}</div></div>
+          <label class="field">Note for the child (optional, read aloud in My book)<input id="mk-note" type="text" maxlength="140" value="${esc(g.note || '')}" placeholder="e.g. Lovely round a and d!"></label>
+          <div class="mk-actions"><button type="button" class="btn primary" data-act="save">${I.check} Save marks</button></div>
+        </div>
+      </div></div>`;
+    document.body.appendChild(wrap);
+    const done = (val) => { wrap.remove(); document.removeEventListener('keydown', esc_); resolve(val); };
+    const esc_ = (e) => { if (e.key === 'Escape') done(null); };
+    document.addEventListener('keydown', esc_);
+    bindHold(wrap.querySelector('#gatebtn'), () => {
+      wrap.querySelector('#gate').hidden = true; wrap.querySelector('#marking').hidden = false;
+      const first = wrap.querySelector('[data-mark]'); if (first) first.focus();
+    }, () => toast('Grown-ups: press and hold.'));
+    wrap.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.act === 'close') return done(null);
+      if (b.dataset.mark) {
+        g.marks[b.dataset.mark] = g.marks[b.dataset.mark] === b.dataset.val ? undefined : b.dataset.val;
+        wrap.querySelectorAll(`[data-mark="${b.dataset.mark}"]`).forEach((x) => x.setAttribute('aria-pressed', g.marks[b.dataset.mark] === x.dataset.val));
+      }
+      if (b.dataset.star) {
+        const n = +b.dataset.star; g.stars = g.stars === n ? 0 : n;
+        wrap.querySelectorAll('[data-star]').forEach((x) => { const k = +x.dataset.star; x.setAttribute('aria-pressed', g.stars === k); x.innerHTML = I.star(k <= g.stars ? '#F5B82E' : '#E2DCCD'); });
+      }
+      if (b.dataset.act === 'save') {
+        g.note = wrap.querySelector('#mk-note').value.trim().slice(0, 140);
+        Object.keys(g.marks).forEach((k) => { if (!g.marks[k]) delete g.marks[k]; });
+        done({ ...g, at: Date.now() });
+      }
+    });
+  });
+}
+
 function viewWrite() {
   const m = model();
   let joined = m.joined;
   const choices = wordChoices(STROKES[S.last] ? S.last : 'a');
   let idx = 0; let hint = false;
-  const ticks = [false, false, false, false];
   const words = () => {
     for (let n = 0; n < choices.length; n++) { const w = choices[(idx + n) % choices.length]; if (fits(w, joined)) { idx = (idx + n) % choices.length; return w; } }
     return choices[0];
@@ -351,12 +483,13 @@ function viewWrite() {
       <div class="toolbar">${toolbarPens()}
         <button type="button" class="btn toggleish" id="hint" aria-pressed="false">Show a hint</button></div>
     </main>
-    <aside class="side" aria-label="Check your writing">
-      <h2>Check your writing</h2><p>Tap each one you did.</p>
-      ${['My letters sit on the blue line', 'Tall letters reach up high', 'Tails go down below the line', 'Spaces between my words'].map((t, i) =>
-        `<button type="button" class="check" data-i="${i}" aria-pressed="false"><span class="box">${I.tick}</span>${t}</button>`).join('')}
+    <aside class="side" aria-label="When you have finished">
+      <h2>Finished?</h2>
+      <p>Show your writing to your teacher or a grown-up. They will mark it and give you stars.</p>
+      <button type="button" class="btn primary" id="show">Show a grown-up</button>
       <div class="spacer"></div>
-      <button type="button" class="btn primary" id="save">${I.book} Save to my book</button>
+      <p>No grown-up nearby? Save it now. They can mark it later in My book.</p>
+      <button type="button" class="btn" id="save">${I.book} Save to my book</button>
     </aside>
   </div>`;
   bindStylusToggle();
@@ -379,9 +512,7 @@ function viewWrite() {
   $('#hint').addEventListener('click', (e) => { hint = !hint; e.currentTarget.setAttribute('aria-pressed', hint); show(); });
   $('#undo').addEventListener('click', () => pad.undo());
   $('#clear').addEventListener('click', () => pad.clear());
-  $$('.check').forEach((b) => b.addEventListener('click', () => { const i = +b.dataset.i; ticks[i] = !ticks[i]; b.setAttribute('aria-pressed', ticks[i]); }));
-  $('#save').addEventListener('click', async () => {
-    if (pad.isEmpty()) { toast('Write the words first, then save.'); return; }
+  const snapshot = async () => {
     const scale = 2, cv = document.createElement('canvas'); cv.width = WW * scale; cv.height = WH * scale;
     const c = cv.getContext('2d'); c.scale(scale, scale);
     c.fillStyle = '#fff'; c.fillRect(0, 0, WW, WH);
@@ -390,12 +521,31 @@ function viewWrite() {
     await img.decode().catch(() => {});
     c.drawImage(img, 0, 0, WW, WH);
     pad.paint(c);
-    const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+    return new Promise((r) => cv.toBlob(r, 'image/png'));
+  };
+  const savePage = async (grade) => {
+    const blob = await snapshot();
     try {
-      await store.addPage(blob, $('#words').textContent);
-      const n = ticks.filter(Boolean).length;
-      toast(`Saved to your book${n ? ` with ${n} ${n === 1 ? 'tick' : 'ticks'}` : ''}. <a href="#/book">Open my book</a>`, 3500);
-    } catch (e) { toast('Sorry, this tablet could not save the page.'); }
+      await store.addPage(blob, $('#words').textContent, grade);
+      return true;
+    } catch (e) { toast('Sorry, this tablet could not save the page.'); return false; }
+  };
+  $('#save').addEventListener('click', async () => {
+    if (pad.isEmpty()) { toast('Write the words first, then save.'); return; }
+    if (await savePage(null)) toast('Saved to your book. <a href="#/book">Open my book</a>', 3500);
+  });
+  $('#show').addEventListener('click', async () => {
+    if (pad.isEmpty()) { toast('Write the words first, then show a grown-up.'); return; }
+    const blob = await snapshot(); const url = URL.createObjectURL(blob);
+    const grade = await openMarking({ imgURL: url, words: $('#words').textContent });
+    URL.revokeObjectURL(url);
+    if (!grade || !$('#show')) return;
+    if (await savePage(grade)) {
+      const msg = praise(grade);
+      toast(`${grade.stars ? I.star('#F5B82E').replace('<svg', '<svg width="22" height="22"') + ' ' : ''}Marked and saved to your book. <a href="#/book">Open my book</a>`, 4000);
+      if (S.readAloud && msg) speak(msg);
+      pad.clear(); idx = (idx + 1) % choices.length; show();
+    }
   });
 }
 
@@ -409,21 +559,39 @@ async function viewBook() {
   const box = $('#pages'); if (!box) return;
   box.removeAttribute('aria-busy');
   if (!pages.length) {
-    box.outerHTML = `<div class="empty">Nothing here yet.<br>Write some words and tap <b>Save to my book</b>.<br><br><a class="btn primary" href="#/write">Write words</a></div>`;
+    box.outerHTML = `<div class="empty">Nothing here yet.<br>Write some words and show a grown-up, or tap <b>Save to my book</b>.<br><br><a class="btn primary" href="#/write">Write words</a></div>`;
     return;
   }
+  const byId = {};
   box.innerHTML = pages.map((p) => {
-    const u = URL.createObjectURL(p.blob); urls.push(u);
-    const d = new Date(p.at);
+    const u = URL.createObjectURL(p.blob); urls.push(u); byId[p.id] = { ...p, url: u };
+    const d = new Date(p.at), g = p.grade;
+    const chips = g && g.marks ? MARKS.filter((m) => g.marks[m.id]).map((m) => `<span class="chip ${g.marks[m.id]}">${m.label}: ${LEVELS.find((l) => l[0] === g.marks[m.id])[1]}</span>`).join('') : '';
     return `<article class="pagecard" data-id="${p.id}">
       <img src="${u}" alt="Handwriting: ${esc(p.words || '')}">
       <div class="meta"><b class="vic">${esc(p.words || '')}</b>
+        ${g && g.stars ? `<span class="stars-sm" role="img" aria-label="${g.stars} stars">${[1, 2, 3].map((k) => I.star(k <= g.stars ? '#F5B82E' : '#E2DCCD')).join('')}</span>` : ''}
+        <span>${d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}${g ? ' · marked by a grown-up' : ' · not marked yet'}</span></div>
+      ${chips ? `<div class="chips">${chips}</div>` : ''}
+      ${g && g.note ? `<p class="note">“${esc(g.note)}”</p>` : ''}
+      <div class="meta">
+        ${g ? `<button type="button" class="icon-btn speak" data-say="${p.id}" aria-label="Read my marks aloud">${I.speaker}</button>` : ''}
+        <button type="button" class="btn" data-mark-page="${p.id}">${g ? 'Change marks' : 'Mark this'}</button>
+        <span class="spacer"></span>
         <a class="btn" href="${u}" download="vicwrite-${d.toISOString().slice(0, 10)}.png" aria-label="Download this page">${I.save}</a>
-        <button type="button" class="btn danger" data-del="${p.id}">Delete</button>
-        <span>${d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}</span></div>
+        <button type="button" class="btn danger" data-del="${p.id}">Delete</button></div>
     </article>`;
   }).join('');
   box.addEventListener('click', async (e) => {
+    const say = e.target.closest('[data-say]');
+    if (say) { speak(praise(byId[say.dataset.say].grade) || 'Not marked yet.'); return; }
+    const mk = e.target.closest('[data-mark-page]');
+    if (mk) {
+      const p = byId[mk.dataset.markPage];
+      const grade = await openMarking({ imgURL: p.url, words: p.words || '', grade: p.grade });
+      if (grade) { await store.gradePage(p.id, grade); render(); }
+      return;
+    }
     const b = e.target.closest('[data-del]'); if (!b) return;
     if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 3000); return; }
     await store.deletePage(+b.dataset.del); render();
@@ -479,6 +647,7 @@ function render() {
   cleanup.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); cleanup = [];
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   const oldToast = document.querySelector('.toast'); if (oldToast) oldToast.remove();
+  document.querySelectorAll('.overlay').forEach((o) => o.remove());
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const view = parts[0], arg = parts[1] ? decodeURIComponent(parts[1]) : '';
   if (view !== 'settings') sessionStorage.removeItem('vicwrite.adult');

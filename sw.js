@@ -1,5 +1,5 @@
 // VicWrite service worker: caches the whole app so it works offline. Bump VERSION on every release.
-const VERSION = 'vicwrite-v1.0.0';
+const VERSION = 'vicwrite-v1.2.0';
 const ASSETS = [
   './',
   './css/app.css',

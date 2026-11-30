@@ -100,7 +100,14 @@ function tx(mode, fn) {
     t.onerror = () => reject(t.error);
   }));
 }
-export function addPage(blob, words) { markDay(); return tx('readwrite', (s) => s.add({ blob, words, at: Date.now() })); }
+export function addPage(blob, words, grade = null) { markDay(); return tx('readwrite', (s) => s.add({ blob, words, grade, at: Date.now() })); }
+export function gradePage(id, grade) {
+  return db().then((d) => new Promise((resolve, reject) => {
+    const t = d.transaction('pages', 'readwrite'), st = t.objectStore('pages'), g = st.get(id);
+    g.onsuccess = () => { if (g.result) st.put({ ...g.result, grade }); };
+    t.oncomplete = () => resolve(); t.onerror = () => reject(t.error);
+  }));
+}
 export function listPages() { return tx('readonly', (s) => s.getAll()).then((r) => (r || []).sort((a, b) => b.at - a.at)); }
 export function deletePage(id) { return tx('readwrite', (s) => s.delete(id)); }
 
