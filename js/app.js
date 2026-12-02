@@ -2,7 +2,7 @@ import { STROKES, PATHS, ADV, MODELS, SETS, VERB, WORDS, NAMES, NUMBER_LINES } f
 import * as store from './store.js';
 import { WritingPad } from './pad.js';
 
-export const APP_VERSION = '1.3.0'; // keep in step with VERSION in sw.js
+export const APP_VERSION = '1.4.1'; // keep in step with VERSION in sw.js
 const SOURCE_URL = 'https://arc.educationapps.vic.gov.au/learning/resource/80715/handwriting-fonts';
 const app = document.getElementById('app');
 const S = store.state;
@@ -112,7 +112,7 @@ function viewHome() {
     <div class="spacer"></div>
     <span class="pill">${I.star('#F5B82E')} ${store.totalStars()} stars</span>
     <span class="pill">${I.cal} ${store.streak()} ${store.streak() === 1 ? 'day' : 'days'}</span>
-    <button type="button" class="icon-btn hold" id="gear" aria-label="Settings for grown-ups. Press and hold.">${I.gear}<span class="ring"></span></button>
+    <button type="button" class="icon-btn" id="gear" aria-label="Settings for grown-ups">${I.gear}</button>
   </header>
   <main class="home">
     ${showInstall ? `<div class="banner" role="note"><div style="flex:1 1 380px"><b>Keep your progress safe:</b> add VicWrite to your Home Screen. ${isIOS() ? 'Tap the Share button, then <b>Add to Home Screen</b>.' : 'Use the browser menu, then <b>Install app</b> or <b>Add to Home screen</b>.'} Progress is saved only on this tablet.</div>${deferredInstall ? '<button type="button" class="btn primary" id="install">Install</button>' : ''}</div>` : ''}
@@ -143,17 +143,60 @@ function viewHome() {
   </main>`;
   const inst = $('#install');
   if (inst) inst.addEventListener('click', async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); });
-  bindHold($('#gear'), () => { sessionStorage.setItem('vicwrite.adult', '1'); go('#/settings'); },
-    () => toast('Grown-ups: press and hold to open settings.'));
+  $('#gear').addEventListener('click', async () => {
+    if (await adultGate({ action: 'open settings' })) { sessionStorage.setItem('vicwrite.adult', '1'); go('#/settings'); }
+  });
 }
 
-function bindHold(btn, onDone, onShort, ms = 1500) {
-  let timer = null;
-  const start = (e) => { e.preventDefault(); btn.classList.add('holding'); timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); onDone(); }, ms); };
-  const end = () => { if (timer) { clearTimeout(timer); timer = null; btn.classList.remove('holding'); if (onShort) onShort(); } };
-  btn.addEventListener('pointerdown', start);
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => btn.addEventListener(t, end));
-  btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDone(); } });
+// Grown-up check (a "parental gate"): a times-table sum typed on a number pad.
+// Works with a quick tap, so there is no long press for the tablet to turn into a text-selection menu.
+function adultGate({ action = 'continue', lead = '' } = {}) {
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const pick = () => { const a = 3 + Math.floor(Math.random() * 7), b = 3 + Math.floor(Math.random() * 7); return { a, b, ans: String(a * b) }; };
+    let q = pick(), typed = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'overlay';
+    wrap.innerHTML = `<div class="sheet gate-sheet" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <div class="sheet-head"><div class="titles"><b id="gate-title">For grown-ups</b><span>Answer the sum to ${esc(action)}</span></div>
+        <div class="spacer"></div><button type="button" class="btn" data-act="cancel">Cancel</button></div>
+      ${lead ? `<p class="gate-lead">${lead}</p>` : ''}
+      <p class="gate-q"><span class="sr" id="gate-say"></span><span aria-hidden="true" id="gate-sum"></span> = <span class="gate-ans" id="gate-ans" aria-live="polite">?</span></p>
+      <p class="gate-msg" id="gate-msg" aria-live="assertive"></p>
+      <div class="keypad" role="group" aria-label="Number pad">
+        ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" data-d="${n}">${n}</button>`).join('')}
+        <button type="button" data-act="del" aria-label="Delete">⌫</button><button type="button" data-d="0">0</button><span></span>
+      </div></div>`;
+    document.body.appendChild(wrap);
+    const $g = (sel) => wrap.querySelector(sel);
+    const showQ = () => { $g('#gate-sum').textContent = `${q.a} × ${q.b}`; $g('#gate-say').textContent = `What is ${q.a} times ${q.b}?`; };
+    const showA = () => { $g('#gate-ans').textContent = typed || '?'; };
+    const done = (ok) => { wrap.remove(); document.removeEventListener('keydown', onKey); if (prevFocus && prevFocus.focus) prevFocus.focus(); resolve(ok); };
+    const type = (d) => {
+      if (typed.length >= q.ans.length) return;
+      typed += d; showA();
+      if (typed.length < q.ans.length) return;
+      if (typed === q.ans) { done(true); return; }
+      const sheet = $g('.sheet'); sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake');
+      $g('#gate-msg').textContent = 'Not quite. Try this one.';
+      setTimeout(() => { if (!wrap.isConnected) return; q = pick(); typed = ''; showQ(); showA(); }, 700);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') done(false);
+      else if (/^[0-9]$/.test(e.key)) type(e.key);
+      else if (e.key === 'Backspace') { typed = typed.slice(0, -1); showA(); }
+    };
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('contextmenu', (e) => e.preventDefault());
+    wrap.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.act === 'cancel') done(false);
+      else if (b.dataset.act === 'del') { typed = typed.slice(0, -1); showA(); }
+      else if (b.dataset.d) type(b.dataset.d);
+    });
+    showQ(); showA();
+    $g('[data-d="1"]').focus();
+  });
 }
 
 // ---------------------------------------------------------------- trace
@@ -232,7 +275,7 @@ function viewTrace(ch) {
   const instr = instruction(st);
   app.innerHTML = `
   ${topbar({ title: 'Trace', sub: `Model ${m.code} · ${m.left ? 'left-handed' : 'right-handed'} · ${m.thirds ? 'dotted thirds' : 'single lines'}`,
-    right: `<a class="btn" href="#/write">Write words ${I.next}</a>${stylusToggle()}` })}
+    right: `<a class="btn" href="#/write/${writeKindFor(ch)}">Write ${writeKindFor(ch)} ${I.next}</a>${stylusToggle()}` })}
   <div class="trace">
     <nav class="rail" aria-label="Choose a letter">${railHTML(ch, tab)}</nav>
     <main class="work">
@@ -369,15 +412,18 @@ function score(pad, ch, lay) {
 // ---------------------------------------------------------------- write
 const WW = 912, WH = 440;
 const ROWS = [{ base: 150, xh: 60 }, { base: 370, xh: 60 }];
-function wordChoices(ch) {
-  if (/[0-9]/.test(ch)) return NUMBER_LINES.slice();
-  if (/[A-Z]/.test(ch)) {
-    const n = NAMES[ch]; const extra = WORDS.filter((w) => w.includes(ch.toLowerCase())).slice(0, 4).map((w) => n + ' ' + w.replace(/^a /, ''));
-    return [n, ...extra];
+const KINDS = [['words', 'Words'], ['names', 'Names'], ['numbers', 'Numbers']];
+function wordChoices(kind, ch) {
+  if (kind === 'numbers') return NUMBER_LINES.slice();
+  if (kind === 'names') {
+    const keys = Object.keys(NAMES), i = /[A-Z]/.test(ch) ? keys.indexOf(ch) : 0;
+    return keys.slice(i).concat(keys.slice(0, i)).map((k) => NAMES[k]);
   }
-  const own = WORDS.filter((w) => w.includes(ch));
-  return own.length ? own.concat(WORDS.filter((w) => !w.includes(ch))) : WORDS.slice();
+  const c = (ch || '').toLowerCase();
+  const own = /[a-z]/.test(c) ? WORDS.filter((w) => w.includes(c)) : [];
+  return own.concat(WORDS.filter((w) => !own.includes(w)));
 }
+const writeKindFor = (ch) => (/[0-9]/.test(ch) ? 'numbers' : /[A-Z]/.test(ch) ? 'names' : 'words');
 function fits(text, joined) {
   const c = document.createElement('canvas').getContext('2d');
   c.font = joined ? '181px "VicCursive Joined"' : '150px "VIC Modern Cursive"';
@@ -406,7 +452,11 @@ function praise(grade) {
 }
 
 // Marking panel for a grown-up. Opens over the screen; returns a promise with the grade, or null if closed.
-function openMarking({ imgURL, words, grade = null }) {
+async function openMarking(opts) {
+  const ok = await adultGate({ action: 'mark this writing', lead: 'Grown-up, please take the tablet.' });
+  return ok ? showMarking(opts) : null;
+}
+function showMarking({ imgURL, words, grade = null }) {
   return new Promise((resolve) => {
     const g = { stars: 0, marks: {}, note: '', ...(grade || {}), marks: { ...((grade && grade.marks) || {}) } };
     const wrap = document.createElement('div');
@@ -414,11 +464,7 @@ function openMarking({ imgURL, words, grade = null }) {
     wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mk-title">
       <div class="sheet-head"><div class="titles"><b id="mk-title">Mark this writing</b><span>For a teacher or parent</span></div>
         <div class="spacer"></div><button type="button" class="btn" data-act="close">Back</button></div>
-      <div class="gate" id="gate">
-        <p>Grown-up, please take the tablet.</p>
-        <button type="button" class="btn primary hold" id="gatebtn" style="position:relative">Press and hold to start marking<span class="ring"></span></button>
-      </div>
-      <div class="marking" id="marking" hidden>
+      <div class="marking" id="marking">
         <div class="mk-work"><span class="label">Copying</span><b class="${/[A-Za-z]/.test(words) ? 'vic' : ''}" style="font-size:40px;line-height:1.2">${esc(words)}</b>
           <img src="${imgURL}" alt="The child's handwriting"></div>
         <div class="mk-form">
@@ -434,10 +480,7 @@ function openMarking({ imgURL, words, grade = null }) {
     const done = (val) => { wrap.remove(); document.removeEventListener('keydown', esc_); resolve(val); };
     const esc_ = (e) => { if (e.key === 'Escape') done(null); };
     document.addEventListener('keydown', esc_);
-    bindHold(wrap.querySelector('#gatebtn'), () => {
-      wrap.querySelector('#gate').hidden = true; wrap.querySelector('#marking').hidden = false;
-      const first = wrap.querySelector('[data-mark]'); if (first) first.focus();
-    }, () => toast('Grown-ups: press and hold.'));
+    const first = wrap.querySelector('[data-mark]'); if (first) first.focus();
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.act === 'close') return done(null);
@@ -458,10 +501,12 @@ function openMarking({ imgURL, words, grade = null }) {
   });
 }
 
-function viewWrite() {
+function viewWrite(arg) {
   const m = model();
   let joined = m.joined;
-  const choices = wordChoices(STROKES[S.last] ? S.last : 'a');
+  let kind = KINDS.some((k) => k[0] === arg) ? arg : 'words';
+  const last = STROKES[S.last] ? S.last : 'a';
+  let choices = wordChoices(kind, last);
   let idx = 0; let hint = false;
   const words = () => {
     for (let n = 0; n < choices.length; n++) { const w = choices[(idx + n) % choices.length]; if (fits(w, joined)) { idx = (idx + n) % choices.length; return w; } }
@@ -485,8 +530,10 @@ function viewWrite() {
       <div class="toolbar">${toolbarPens()}
         <button type="button" class="btn toggleish" id="hint" aria-pressed="false">Show a hint</button></div>
     </main>
-    <aside class="side" aria-label="When you have finished">
-      <h2>Finished?</h2>
+    <aside class="side" aria-label="What to write, and when you have finished">
+      <h2>Practise</h2>
+      <div class="seg" role="group" aria-label="What to write">${KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}" style="flex:1">${l}</button>`).join('')}</div>
+      <h2 style="margin-top:10px">Finished?</h2>
       <p>Show your writing to your teacher or a grown-up. They will mark it and give you stars.</p>
       <button type="button" class="btn primary" id="show">Show a grown-up</button>
       <div class="spacer"></div>
@@ -511,6 +558,11 @@ function viewWrite() {
   $('#unj').addEventListener('click', () => { joined = false; show(); });
   $('#joi').addEventListener('click', () => { joined = true; show(); });
   $('#new').addEventListener('click', () => { idx = (idx + 1) % choices.length; pad.clear(); show(); });
+  $$('[data-kind]').forEach((b) => b.addEventListener('click', () => {
+    kind = b.dataset.kind; choices = wordChoices(kind, last); idx = 0; pad.clear();
+    $$('[data-kind]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    history.replaceState(null, '', '#/write/' + kind); show();
+  }));
   $('#hint').addEventListener('click', (e) => { hint = !hint; e.currentTarget.setAttribute('aria-pressed', hint); show(); });
   $('#undo').addEventListener('click', () => pad.undo());
   $('#clear').addEventListener('click', () => pad.clear());
@@ -627,7 +679,7 @@ async function viewSettings() {
       <p>${isIOS() ? 'On iPad, the Home Screen app and Safari keep separate progress. Use the Home Screen app every time.' : 'Clearing this browser’s site data deletes progress and saved pages.'}</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${info.persisted ? '' : '<button type="button" class="btn" id="persist">Protect progress</button>'}
-        <button type="button" class="btn danger hold" id="reset" style="position:relative">Press and hold to reset progress<span class="ring"></span></button></div></section>
+        <button type="button" class="btn danger" id="reset">Reset all progress</button></div></section>
     <section class="card"><h2>About</h2>
       <p class="credits"><b>VicWrite version ${APP_VERSION}</b></p>
       <p class="credits">The handwriting models (A to F), the stroke guides based on them, and the Victorian Modern Cursive fonts used in this app come from the Victorian Department of Education and are licensed under Creative Commons Attribution.<br>
@@ -644,7 +696,10 @@ async function viewSettings() {
   bindSw('s-stylus', 'stylusOnly'); bindSw('s-guides', 'guides'); bindSw('s-read', 'readAloud');
   const p = $('#persist');
   if (p) p.addEventListener('click', async () => { const ok = await store.requestPersist(); toast(ok ? 'Progress is now protected.' : 'This browser did not allow it. Installing to the Home Screen helps.'); render(); });
-  bindHold($('#reset'), async () => { await store.resetAll(); toast('Progress and saved pages were reset.'); go('#/'); }, () => toast('Press and hold to reset.'), 2000);
+  $('#reset').addEventListener('click', async () => {
+    if (!(await adultGate({ action: 'reset all progress', lead: 'This deletes all stars, progress and saved pages on this tablet. It cannot be undone.' }))) return;
+    await store.resetAll(); toast('Progress and saved pages were reset.'); go('#/');
+  });
 }
 
 // ---------------------------------------------------------------- router
@@ -657,7 +712,7 @@ function render() {
   const view = parts[0], arg = parts[1] ? decodeURIComponent(parts[1]) : '';
   if (view !== 'settings') sessionStorage.removeItem('vicwrite.adult');
   if (view === 'trace') viewTrace(arg);
-  else if (view === 'write') viewWrite();
+  else if (view === 'write') viewWrite(arg);
   else if (view === 'book') viewBook();
   else if (view === 'settings') viewSettings();
   else viewHome();
