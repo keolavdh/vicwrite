@@ -6,6 +6,7 @@ const DEFAULTS = {
   stylusOnly: true,
   guides: true,
   readAloud: true,
+  voiceTipHidden: false, // grown-up chose to hide the 'add an Australian voice' tip
   progress: {},   // { letter: { s: bestStars } }
   last: 'a',
   days: []        // ISO dates practised, for the streak

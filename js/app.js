@@ -2,7 +2,7 @@ import { STROKES, PATHS, ADV, MODELS, SETS, VERB, WORDS, NAMES, NUMBER_LINES } f
 import * as store from './store.js';
 import { WritingPad } from './pad.js';
 
-export const APP_VERSION = '1.4.1'; // keep in step with VERSION in sw.js
+export const APP_VERSION = '1.5.0'; // keep in step with VERSION in sw.js
 const SOURCE_URL = 'https://arc.educationapps.vic.gov.au/learning/resource/80715/handwriting-fonts';
 const app = document.getElementById('app');
 const S = store.state;
@@ -44,19 +44,62 @@ function toast(html, ms = 2600) {
 }
 
 let voice = null;
+// Text to speech in Australian English. Every utterance is tagged en-AU. A specific voice is only chosen
+// when it is Australian (tablets write this as en-AU, en_AU or en-au); otherwise the voice is left to the
+// tablet, so it picks its own Australian voice for the en-AU tag rather than being forced to another accent.
+const isAU = (v) => /^en[-_]au$/i.test(v.lang);
 function pickVoice() {
   if (!('speechSynthesis' in window)) return;
-  const vs = speechSynthesis.getVoices();
-  voice = vs.find((v) => v.lang === 'en-AU') || vs.find((v) => /^en[-_]GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
+  const au = speechSynthesis.getVoices().filter(isAU);
+  voice = au.find((v) => v.localService) || au[0] || null;
 }
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+if ('speechSynthesis' in window) {
+  pickVoice();
+  if (speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  else speechSynthesis.onvoiceschanged = pickVoice;
+}
 function speak(text) {
   if (!('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-AU'; if (voice) u.voice = voice; u.rate = 0.9;
+  u.lang = 'en-AU';
+  if (voice) u.voice = voice;
+  u.rate = 0.9;
   speechSynthesis.speak(u);
 }
+
+// Is an Australian voice installed? Voices load late on some tablets, so wait briefly for the list.
+function voicesReady(ms = 1500) {
+  return new Promise((resolve) => {
+    if (!('speechSynthesis' in window)) return resolve([]);
+    const now = speechSynthesis.getVoices();
+    if (now.length) return resolve(now);
+    const t = setTimeout(() => resolve(speechSynthesis.getVoices()), ms);
+    speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); resolve(speechSynthesis.getVoices()); }, { once: true });
+  });
+}
+async function voiceStatus() {
+  if (!('speechSynthesis' in window)) return { supported: false, found: false };
+  const au = (await voicesReady()).filter(isAU);
+  pickVoice();
+  const v = au.find((x) => x.localService) || au[0];
+  return { supported: true, found: !!v, name: v ? v.name.replace(/\s*\(.*\)$/, '') : '' };
+}
+function voiceSteps() {
+  if (isIOS()) return `<ol class="steps"><li>Open the <b>Settings</b> app.</li><li>Go to <b>Accessibility → Spoken Content → Voices → English</b>.</li>
+    <li>Choose an <b>English (Australia)</b> voice, such as <b>Karen</b> or <b>Lee</b>, and tap the download button.</li><li>Come back to VicWrite. It will use the new voice.</li></ol>`;
+  if (/Android/i.test(navigator.userAgent)) return `<ol class="steps"><li>Open the <b>Settings</b> app and search for <b>Text-to-speech</b>.</li>
+    <li>Choose <b>Google Speech Services</b> (or Speech Recognition and Synthesis) as the engine, then tap its settings.</li>
+    <li>Tap <b>Install voice data</b> (or Languages), choose <b>English (Australia)</b> and download it.</li><li>Come back to VicWrite. It will use the new voice.</li></ol>`;
+  return `<ol class="steps"><li>Open your device's speech or text-to-speech settings.</li><li>Add an <b>English (Australia)</b> voice.</li><li>Come back to VicWrite.</li></ol>`;
+}
+// Re-check after the grown-up returns from the Settings app.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  pickVoice();
+  const v = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (v === '' || v === 'settings') voiceStatus().then((st) => { if (st.found && document.querySelector('[data-voice-tip]')) render(); });
+});
 
 let persistAsked = false;
 function askPersistOnce() { if (!persistAsked) { persistAsked = true; store.requestPersist(); } }
@@ -116,6 +159,7 @@ function viewHome() {
   </header>
   <main class="home">
     ${showInstall ? `<div class="banner" role="note"><div style="flex:1 1 380px"><b>Keep your progress safe:</b> add VicWrite to your Home Screen. ${isIOS() ? 'Tap the Share button, then <b>Add to Home Screen</b>.' : 'Use the browser menu, then <b>Install app</b> or <b>Add to Home screen</b>.'} Progress is saved only on this tablet.</div>${deferredInstall ? '<button type="button" class="btn primary" id="install">Install</button>' : ''}</div>` : ''}
+    <div id="voicetip"></div>
     <section class="hero" aria-label="Keep practising">
       <div class="copy">
         <span class="eyebrow">Pick up where you left off</span>
@@ -141,6 +185,13 @@ function viewHome() {
       }).join('')}
     </div>
   </main>`;
+  if (S.readAloud && !S.voiceTipHidden) voiceStatus().then((st) => {
+    const box = $('#voicetip'); if (!box || !st.supported || st.found) return;
+    box.innerHTML = `<div class="banner" role="note" data-voice-tip><div style="flex:1 1 380px"><b>For grown-ups:</b> VicWrite reads instructions aloud, but this tablet has no Australian voice yet, so it may sound American or British.
+      <details><summary>Show me how to add an Australian voice</summary>${voiceSteps()}</details></div>
+      <button type="button" class="btn" id="voicetip-hide">Hide this</button></div>`;
+    $('#voicetip-hide').addEventListener('click', () => { store.set('voiceTipHidden', true); box.innerHTML = ''; });
+  });
   const inst = $('#install');
   if (inst) inst.addEventListener('click', async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); });
   $('#gear').addEventListener('click', async () => {
@@ -671,7 +722,12 @@ async function viewSettings() {
     <section class="card"><h2>Writing</h2>
       ${sw('s-stylus', S.stylusOnly, 'Stylus only', 'Ignore fingers and resting palms on the writing area.')}
       ${sw('s-guides', S.guides, 'Start and finish dots', 'Show green start dots, red finish dots, stroke numbers and arrows.')}
-      ${sw('s-read', S.readAloud, 'Read instructions aloud', 'Uses the tablet’s voice. The speaker button always works.')}</section>
+      ${sw('s-read', S.readAloud, 'Read instructions aloud', 'Uses the tablet’s voice. The speaker button always works.')}
+      <div class="voicebox" data-voice-tip>
+        <span class="status" id="voice-status"><i></i>Checking for an Australian voice…</span>
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" id="voice-test">${I.speaker} Test the voice</button></div>
+        <div id="voice-steps"></div>
+      </div></section>
     <section class="card"><h2>This tablet</h2>
       <p>VicWrite saves everything on this tablet only. Nothing is sent anywhere. If your child uses another tablet, open the letter they were up to; every letter can be chosen at any time.</p>
       <span class="status ${standalone ? 'ok' : ''}"><i></i>${standalone ? 'Installed on the Home Screen' : `Not installed. ${isIOS() ? 'In Safari, tap Share, then Add to Home Screen.' : 'Use the browser menu, then Install app.'}`}</span>
@@ -694,6 +750,14 @@ async function viewSettings() {
   }));
   const bindSw = (id, key) => $('#' + id).addEventListener('click', (e) => { store.set(key, !S[key]); e.currentTarget.setAttribute('aria-pressed', S[key]); });
   bindSw('s-stylus', 'stylusOnly'); bindSw('s-guides', 'guides'); bindSw('s-read', 'readAloud');
+  $('#voice-test').addEventListener('click', () => speak('G’day! This is how VicWrite will read the instructions. Start at the green dot.'));
+  voiceStatus().then((st) => {
+    const el = $('#voice-status'); if (!el) return;
+    if (!st.supported) { el.innerHTML = '<i></i>This browser cannot read aloud.'; return; }
+    if (st.found) { el.className = 'status ok'; el.innerHTML = `<i></i>Australian voice ready: ${esc(st.name)}`; return; }
+    el.innerHTML = '<i></i>No Australian voice on this tablet yet. It may sound American or British.';
+    $('#voice-steps').innerHTML = `<p>To add one:</p>${voiceSteps()}`;
+  });
   const p = $('#persist');
   if (p) p.addEventListener('click', async () => { const ok = await store.requestPersist(); toast(ok ? 'Progress is now protected.' : 'This browser did not allow it. Installing to the Home Screen helps.'); render(); });
   $('#reset').addEventListener('click', async () => {
